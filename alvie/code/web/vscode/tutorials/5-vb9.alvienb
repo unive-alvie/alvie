@@ -1,0 +1,130 @@
+# V-B9: an enclave that resets the CPU
+
+Reproduce V-B9, a side channel of Sancus that ALVIE found: an enclave that resets the CPU with `rst` lets an attacker who controls interrupts learn its secret. Learn the eight models of the experiment, all in your browser, compare them, and read the witness. It takes less than a minute in Chromium.
+
+## The gap between the model and the processor
+
+Sancus is a trusted execution environment for a small processor: an enclave protects its code and data from the
+untrusted software around it. Its formal model comes with a proof: an attacker who can interrupt enclaves learns
+nothing more than an attacker who cannot. The proof is about the model, though, and the *Mind the Gap* paper found
+places where the processor does not behave as the model says (V-B1 to V-B7).
+
+ALVIE makes that link automatic. It treats the processor (here a simulator of the Verilog of each commit of Sancus) as
+a black box, learns a model of what an attacker observes, and compares the models of two enclaves that differ only in a
+secret. A difference is a run that tells the secret apart. V-B8 and V-B9 are two differences that ALVIE found and that
+the earlier analyses had missed; neither has a fix.
+
+## 1. The attacker and the enclaves
+
+An experiment has two specifications: what the attacker can do, and the family of enclaves to test.
+
+```alvie
+cat spec-lib/b9.atdl
+```
+
+The attacker of V-B9 is small:
+
+- `prepare` starts the timer with one of four values (`timer_enable 1` to `4`), creates the enclave and jumps into it;
+  the value decides *when* an interrupt arrives while the enclave runs;
+- `isr`, the interrupt service routine of the attacker, does nothing (`eps`): what the attacker learns is only
+  *whether* and *when* its interrupt is handled;
+- `cleanup` runs after the enclave.
+
+```alvie
+cat spec-lib/enclave-complete.etdl
+```
+
+The enclave family is the one of all the experiments of the paper. In it, `?` is the secret: ALVIE runs each enclave
+once with `0` and once with `1`. One of the enclaves is the program of V-B9:
+
+```text
+cmp ?, r4
+ifz (rst; nop) (nop; rst)
+```
+
+Both branches take the same time and end in the same way, with a reset of the CPU. They differ only in *when* the
+reset happens: at once with one secret, one instruction later with the other.
+
+## 2. Learn the models
+
+`learn_one_nospecial ATTACK SUBDIR` is the script of the guides for the attacks that have no fixing commit (V-B8 and
+V-B9). It learns four models on the first commit of the experiments (`ef753b6`) and four on the last one
+(`bf89c0b`):
+
+| | interrupts enabled (`int`) | interrupts ignored (`nint`) |
+| --- | --- | --- |
+| secret 0 | model | model |
+| secret 1 | model | model |
+
+The models with interrupts ignored are the baseline: what the attacker can tell apart without interrupts is a leak of
+the enclave itself, not of the interrupts. Each model is learned with L# and a PAC oracle (ε = δ = 0.01).
+
+```alvie
+learn_one_nospecial b9 b9
+```
+
+The models are in `results/b9/`, and the output of each learning in `logs/b9/`. The script runs up to four learnings at
+a time, each in its own Web Worker; you can stop it with the ■ of the cell. A model that is already there is not
+learned again ("Done before").
+
+## 3. Compare them
+
+`check_one ATTACK SUBDIR` compares, for each commit, the models of secret 0 and secret 1. It keeps the runs that the
+attacker tells apart **with** interrupts, and drops those that it also tells apart **without** them. What is left
+(the "FA violations") are leaks that only interrupts reveal: what the formal model says cannot happen.
+
+```alvie
+check_one b9 b9
+ls counterexamples/b9/b9
+```
+
+The log of each comparison ends with the number of violations:
+
+```alvie
+cat logs/b9/compare-bf89c0b-b9.log
+```
+
+The last commit, `bf89c0b`, still has violations: V-B9 is not fixed.
+
+## 4. Read the witness
+
+A witness is two runs, one for each secret, with the same inputs of the attacker, up to the first output that
+differs.
+
+```alvie
+view counterexamples/b9/b9/bf89c0b-b9_int.dot
+```
+
+Follow it from the initial state:
+
+1. the attacker starts the timer (`timer_enable 3`), creates the enclave and enters it (`jin enc_s`);
+2. inside the enclave (`PM`, protected mode) the outputs are `(hidden)`: the attacker does not see them;
+3. the enclave compares the secret (`cmp #0, r4` on one side, `cmp #1, r4` on the other) and takes a branch;
+4. with **secret 0** the branch starts with `rst`: the CPU resets (`Reset`) before the timer fires;
+5. with **secret 1** the branch starts with `nop`: the timer fires first, and the attacker's routine runs
+   (`IRQ/Handle`, back in `UM`, unprotected mode).
+
+The attacker sees its interrupt handled with one secret, and a reset with the other: it learns the secret. Without
+interrupts both branches end in the same reset, which is why the model, and the proof, see nothing.
+
+The other branches of the witness are other enclaves of the family, which leak in the same way (a reset caused by
+a violation, as in V-B8, against an interrupt).
+
+## 5. The models of the paper
+
+`results/` also has the models of the paper, learned by the native ALVIE on a computer. Learning is deterministic: the
+models that your browser learned are the same files.
+
+```alvie
+cmp results/b9/bf89c0b-b9-enclave-complete-0-0.01-0.01-int.dot results/bf89c0b-b9-enclave-complete-0-0.01-0.01-int.dot
+cmp results/b9/bf89c0b-b9-enclave-complete-1-0.01-0.01-int.dot results/bf89c0b-b9-enclave-complete-1-0.01-0.01-int.dot
+```
+
+## Next
+
+- V-B8, the other attack without a fix: `learn_one_nospecial b8 b8` and `check_one b8 b8`.
+- The attacks with a fix, and the twelve models that check it: the tutorial *Reproduce an attack on Sancus*.
+- `spec-lib/fast/` has smaller specifications of the same attacks (one timer value), which learn in seconds:
+  `learn_one_nospecial b9 fast`.
+- The [ALVIE paper](https://ieeexplore.ieee.org/abstract/document/10664425) ([arXiv](https://arxiv.org/abs/2404.09518)),
+  and ALVIE on your computer: the guide [Getting Started](https://unive-alvie.github.io/alvie/getting-started/).
