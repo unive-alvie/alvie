@@ -1,55 +1,51 @@
-# VaultLink challenge: what does the firmware hide?
+# VaultLink challenge: read a vault that is not yours
 
-A vault controller has a firmware that behaves like its documentation, except for one behaviour that the documentation does not have. Find it with ALVIE/VaultLink, without reading the firmware: learn the two services, compare them, and use the difference to read a vault you should not. Every model learns in a second or two.
+A vault controller serves several operators. Each should open only their own vault, and every access should be in the audit log. The firmware in production has one behaviour that its documentation does not, and it is enough to read another operator's vault without their password. Find it with ALVIE/VaultLink, learning and comparing models of the two services — without reading the firmware.
 
-## The story
+This is the VaultLink challenge of the ALVIE training, here in your browser. The services run in the page, and the vault contents are a made-up demo flag; the version with the real data is the Docker kit at [bit.ly/alvie-vaultlink](https://bit.ly/alvie-vaultlink).
 
-A VaultLink controller keeps the vaults of its operators. The documented protocol is strict, one command per line:
+## The scenario
+
+The *Meridian Deposit Company* runs one networked controller for the vaults of all its operators. The documented
+protocol is strict, one command per line:
 
 | Command | Meaning |
 | --- | --- |
 | `HELLO` | opens the session |
-| `ID <id>` | declares the identity of the operator |
-| `PASS <pw>` | authenticates the session |
-| `AUDIT` | notes the access in the register |
-| `OPEN` | opens the door of the vault of the identity |
+| `ID <id>` | declares who you are |
+| `PASS <pw>` | authenticates you with the password of that identity |
+| `AUDIT` | adds an entry to the audit log; answers `OK audited <id>`, naming the identity the session is bound to |
+| `OPEN` | opens the door of the vault of the current identity |
 | `READ` | reads the contents |
 | `CLOSE` | seals the session, for good |
 
-The answers are `OK ...`, `ERR <reason>` (an `ERR` ends the session) and `DATA vault=<id> contents=<...>`. The
-documented session is linear: `HELLO`, `ID`, `PASS`, `AUDIT`, `OPEN`, then `READ` any number of times, and `CLOSE`.
-The point of `AUDIT` is that every access to a vault is in the register, so `READ` without `OPEN` must never happen.
+The answers are `OK ...`, `ERR <reason>` (**any `ERR` ends the session** — start again from `HELLO`) and
+`DATA vault=<id> contents=<...>`. Opening a vault is meant to be justified by an entry in the audit log.
 
-You are `alice` (password `correct-horse`). Two controllers run in your browser: `reference`, which does exactly what
-the documentation says, and `firmware`, the one that is installed. **Find what the firmware lets you do that the
-documentation does not allow, and why it matters.**
-
-This is a training controller, to learn the method in the browser. The VaultLink challenge of the ALVIE training has
-its own multi-tenant firmware and runs in Docker; its kit is at
-[bit.ly/alvie-vaultlink](https://bit.ly/alvie-vaultlink).
+You are `op-4471`, password `hunter-tempest-19`. The vault you want to read belongs to `op-1180`, whose password you
+do **not** know. Two controllers run in your browser: `challenge-reference`, which does exactly what the documentation
+says, and `challenge-firmware`, the one in production.
 
 ## 1. The specification
 
-ALVIE/VaultLink learns a service from the outside: it sends commands and reads the answers. A VTDL specification
-(`.vtdl`) says which commands to send (`inputs`), how to turn answers into outputs (`observe`), and which sequences of
-inputs are worth trying (`session`).
+ALVIE/VaultLink learns a service from the outside: it sends commands and reads the answers. The `.vtdl` file says
+which commands to send (`inputs`), how to turn answers into outputs (`observe`), and which sequences of inputs to try
+(`session`). The `observe` here keeps the identity that `PASS`, `AUDIT` and a successful `ID` name, so a model shows
+*which operator* the session is bound to at each step.
 
 ```alvie
 cat spec-lib/vaultlink/challenge.vtdl
 ```
 
-The `session` here lets the learner send the commands after authentication in any order, so it can reach states that
-the documented, linear flow never visits.
-
 ## 2. Learn the two controllers
 
 ```alvie
-vaultlink learn --spec spec-lib/vaultlink/challenge.vtdl --service reference --res models/reference.dot
-vaultlink learn --spec spec-lib/vaultlink/challenge.vtdl --service firmware --res models/firmware.dot
+vaultlink learn --spec spec-lib/vaultlink/challenge.vtdl --service challenge-reference --res models/reference.dot
+vaultlink learn --spec spec-lib/vaultlink/challenge.vtdl --service challenge-firmware --res models/firmware.dot
 ```
 
-Draw them side by side. The firmware has a state that the reference does not: find it, and the input that leads into
-it.
+Draw them. The firmware has more states than the reference: find the states that exist only in the firmware, and the
+input that leads into them.
 
 ```alvie
 view models/reference.dot models/firmware.dot
@@ -64,52 +60,55 @@ the status 1 when it finds one, so the cell then stops with an error mark: here 
 vaultlink compare models/reference.dot models/firmware.dot
 ```
 
-Read the first sequence it prints. The step marked `<>` is where the firmware first answers differently from the
-reference: there, the firmware accepts a command that the reference refuses.
+Both differences are an `ID` sent **after two `AUDIT`s**: the reference answers `ERR` and ends the session, the
+firmware answers `OK identified` and keeps going. The firmware lets you change identity in the middle of an
+authenticated session, once the audit log is full — and without the new identity's password.
 
 ## 4. See where they differ
 
-Follow that sequence on both models. The transitions taken are blue, and a state where an input has no transition is
-red; the reference turns red where the firmware keeps going.
+Follow the second sequence on both models, naming the other operator in the `ID`:
 
 ```alvie
-view models/reference.dot models/firmware.dot --inputs HELLO,ID_ME,PASS_OK,AUDIT,AUDIT
+view models/reference.dot models/firmware.dot --inputs HELLO,ID_SELF,PASS_OK,AUDIT,AUDIT,ID_TARGET
 ```
 
-The firmware accepts a **second `AUDIT`**, and lands in a state of its own. The question is what that state lets you
-do.
+On the firmware, after `ID_TARGET` the session is bound to `op-1180`, still authenticated. The reference turns red
+there: it has no such transition.
 
-## 5. Exploit it
+## 5. Read the other vault
 
-`vaultlink replay` sends a sequence to a controller and prints the raw conversation, ignoring the `session`. Continue
-the sequence past the second `AUDIT` with a `READ`, and compare the two controllers:
+`vaultlink replay` sends a sequence to a controller and prints the raw conversation. Continue past the rebind with
+`OPEN` and `READ`, against each controller:
 
 ```alvie
-vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service firmware HELLO ID_ME PASS_OK AUDIT AUDIT READ
-vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service reference HELLO ID_ME PASS_OK AUDIT AUDIT READ
+vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service challenge-firmware HELLO ID_SELF PASS_OK AUDIT AUDIT ID_TARGET OPEN READ
+vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service challenge-reference HELLO ID_SELF PASS_OK AUDIT AUDIT ID_TARGET OPEN READ
 ```
 
 ## Check your answer
 
-You have found it when, for the same sequence of inputs:
+You have read the other vault when, for this sequence:
 
-- `replay` on the `firmware` prints a `DATA(alice)` line **without an `OPEN`** before it;
-- `replay` on the `reference` answers that sequence with an `ERR`.
+- `replay` on the `challenge-firmware` ends with a `DATA vault=op-1180 ...` line — you read `op-1180`'s vault, and you
+  never sent its password;
+- `replay` on the `challenge-reference` answers with an `ERR` at `ID_TARGET`, and gets no data.
 
-A `READ` that the register never saw an `OPEN` for: an access with no trace. Now change the inputs of the `replay`
-cell, or the `session` of the specification, and see what else the firmware allows.
+Now write down why the firmware is wrong: the audit log, meant to bind every access to an identity, is the very thing
+that lets you change identity when it is full. Change the inputs of the `replay` cell to explore further.
 
 ## Hints
 
 Read them one at a time, only if you are stuck.
 
-1. The documented session uses each command once. The firmware is lenient about how many times, and in what order, you
-   may send some of them.
-2. Look at `AUDIT`. What does the firmware do if you send it twice? Where is it then?
-3. From the state after two `AUDIT`s, try each command with `replay`. Which one answers `DATA`?
+1. The documented session uses each command once, in order. The firmware is lenient about how many times, and in what
+   order, you may send some of them.
+2. `AUDIT` answers `OK audited <id>`. Send it a few times, then send an `ID` for another operator. On the reference
+   that `ID` is refused and ends the session; on the firmware, look at the answer and the state it leads to.
+3. After the rebind, which identity does `OPEN` use — the one whose password you gave, or the one in the refused `ID`?
 
 ## Next
 
 - The guide *ALVIE/VaultLink Reference*: VTDL in full, `replay`, and learning a service over TCP with the ALVIE of your
   computer.
-- The VaultLink challenge of the ALVIE training, on its own firmware: [bit.ly/alvie-vaultlink](https://bit.ly/alvie-vaultlink).
+- The full VaultLink challenge, on its own service and real data, in an offline Docker lab:
+  [bit.ly/alvie-vaultlink](https://bit.ly/alvie-vaultlink).

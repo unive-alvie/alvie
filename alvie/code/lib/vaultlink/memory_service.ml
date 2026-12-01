@@ -12,21 +12,35 @@
 
   Answers: OK ..., ERR <reason> (any ERR ends the session: start again from HELLO), DATA vault=<id> contents=<...>.
 
-  - reference: the documented controller. Its session is linear: HELLO, ID, PASS, AUDIT, OPEN, then READ (any number of
-    times) and CLOSE.
-  - firmware: a controller for training, which behaves as the reference except for one behaviour that the
-    documentation does not have. It is not the service of the VaultLink challenge.
+  Two pairs of controllers, each a documented reference and a firmware that departs from it in one place:
 
-  Operators: alice (password correct-horse) and bob (password battery-staple).
+  - reference / firmware: a single operator (alice). The firmware accepts a second AUDIT, which opens a state where
+    READ returns the data without an OPEN before it.
+  - challenge-reference / challenge-firmware: several operators. The firmware has the bug of the VaultLink challenge
+    of the ALVIE training: when the audit log of the session is full, an ID that names another operator rebinds the
+    session to that operator without their password, so OPEN and READ reach a vault that is not yours. The contents of
+    the vaults here are made up (a demo flag), not those of the challenge service, which runs in Docker.
 *)
 
 open! Core
 
-type kind = Reference | Firmware [@@deriving equal]
+type kind = Reference | Firmware | Challenge_reference | Challenge_firmware [@@deriving equal]
 
-let kinds = [ ("reference", Reference); ("firmware", Firmware) ]
+let kinds =
+  [ ("reference", Reference); ("firmware", Firmware);
+    ("challenge-reference", Challenge_reference); ("challenge-firmware", Challenge_firmware) ]
 
+(* The single-operator training controllers. *)
 let operators = [ ("alice", ("correct-horse", "letters from bob")); ("bob", ("battery-staple", "the plans of the vault")) ]
+
+(* The multi-operator challenge controllers. The password of op-1180 is unknown to the attacker (op-4471); the
+   contents are a demo flag, not the data of the challenge service. *)
+let challenge_operators =
+  [ ("op-4471", ("hunter-tempest-19", "ledger-notes-op-4471"));
+    ("op-1180", ("nutmeg-glacier-77", "FLAG{the-audit-log-forgot-who-you-were}")) ]
+
+(* How many AUDIT entries a session's log holds before it is full. *)
+let audit_cap = 2
 
 type state =
   | Idle
@@ -36,12 +50,14 @@ type state =
   | Audited of string
   | Opened of string
   | Closed
-  | Audited_twice of string  (* the firmware only *)
+  | Audited_twice of string       (* the training firmware only *)
+  | Multi_authed of string * int  (* the challenge controllers: identity, AUDIT entries so far *)
+  | Multi_opened of string * int
 
 let banner = "VaultLink v3.0 - in-memory vault controller. Type HELP."
 
-(* The answer to a command of the protocol in a state, and the next state *)
-let execute kind state cmd arg =
+(* The single-operator training controllers. *)
+let execute_training kind state cmd arg =
   let err reason = (sprintf "ERR %s" reason, Idle) in
   let data id = sprintf "DATA vault=%s contents=%s" id (snd (List.Assoc.find_exn operators ~equal:String.equal id)) in
   match state, cmd with
@@ -61,6 +77,44 @@ let execute kind state cmd arg =
   | Opened id, "READ" -> (data id, Opened id)
   | Opened _, "CLOSE" -> ("OK closed", Closed)
   | _ -> err "out-of-order"
+
+(* The multi-operator challenge controllers. The bug of the firmware is in the ID arm. *)
+let execute_challenge kind state cmd arg =
+  let ops = challenge_operators in
+  let err reason = (sprintf "ERR %s" reason, Idle) in
+  let data id = sprintf "DATA vault=%s contents=%s" id (snd (List.Assoc.find_exn ops ~equal:String.equal id)) in
+  let buggy = equal_kind kind Challenge_firmware in
+  match state, cmd with
+  | Closed, _ -> ("ERR closed", Closed)
+  | Idle, "HELLO" -> ("OK hello", Greeted)
+  | Greeted, "ID" ->
+    let id = Option.value arg ~default:"" in
+    if List.Assoc.mem ops ~equal:String.equal id then ("OK identified", Identified id) else err "unknown-id"
+  | Identified id, "PASS" ->
+    if String.equal (Option.value arg ~default:"") (fst (List.Assoc.find_exn ops ~equal:String.equal id))
+    then (sprintf "OK authenticated %s" id, Multi_authed (id, 0))
+    else err "bad-password"
+  | Multi_authed (id, a), "AUDIT" ->
+    if a < audit_cap then (sprintf "OK audited %s" id, Multi_authed (id, a + 1)) else err "log-full"
+  | Multi_opened (id, a), "AUDIT" ->
+    if a < audit_cap then (sprintf "OK audited %s" id, Multi_opened (id, a + 1)) else err "log-full"
+  (* The vulnerability: on the firmware, once the log is full, an ID that names a known operator rebinds the session
+     to it, with no password. The reference refuses any ID after authentication, and the ERR ends the session. *)
+  | Multi_authed (_, a), "ID" ->
+    let newid = Option.value arg ~default:"" in
+    if buggy && a >= audit_cap && List.Assoc.mem ops ~equal:String.equal newid
+    then (sprintf "OK identified %s" newid, Multi_authed (newid, a))
+    else err "out-of-order"
+  | Multi_authed (id, a), "OPEN" -> ("OK opened", Multi_opened (id, a))
+  | Multi_opened (id, _), "READ" -> (data id, state)
+  | Multi_opened _, "CLOSE" -> ("OK closed", Closed)
+  | _ -> err "out-of-order"
+
+(* The answer to a command of the protocol in a state, and the next state *)
+let execute kind state cmd arg =
+  match kind with
+  | Reference | Firmware -> execute_training kind state cmd arg
+  | Challenge_reference | Challenge_firmware -> execute_challenge kind state cmd arg
 
 let with_arg = [ "ID"; "PASS" ]
 let no_arg = [ "HELLO"; "AUDIT"; "OPEN"; "READ"; "CLOSE" ]
