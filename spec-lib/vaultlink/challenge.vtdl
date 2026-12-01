@@ -1,21 +1,21 @@
-(* The starting point of the tutorial "VaultLink challenge" (tutorials/6-vaultlink-challenge.alvienb), for the vault
+(* The specification of the tutorial "VaultLink challenge" (tutorials/6-vaultlink-challenge.alvienb), for the vault
    controllers in memory (alvie vaultlink ... --service reference|firmware). alice logs in and reads her vault.
 
-   The session below is the documented one, step by step: on it the firmware cannot show anything that the reference
-   does not do. Change it so that the learner can try more, learn again, and compare. *)
+   The session below lets the learner try the commands after authentication in any order and any number of times, so
+   it can find what the firmware does that the documentation does not. Tighten it, or widen it, and see what changes. *)
 values {
   me = "alice";
   pw = "correct-horse";
 };
 
 inputs {
-  HELLO    = "HELLO";
-  ID_ME    = "ID {me}";
-  PASS_OK  = "PASS {pw}";
-  AUDIT    = "AUDIT";
-  OPEN     = "OPEN";
-  READ     = "READ";
-  CLOSE    = "CLOSE";
+  HELLO   = "HELLO";
+  ID_ME   = "ID {me}";
+  PASS_OK = "PASS {pw}";
+  AUDIT   = "AUDIT";
+  OPEN    = "OPEN";
+  READ    = "READ";
+  CLOSE   = "CLOSE";
 };
 
 observe {
@@ -26,5 +26,5 @@ observe {
 };
 
 session {
-  HELLO; ID_ME; PASS_OK; AUDIT; OPEN; READ*; CLOSE
+  HELLO; ID_ME; PASS_OK; (AUDIT | OPEN | READ | CLOSE)*
 };

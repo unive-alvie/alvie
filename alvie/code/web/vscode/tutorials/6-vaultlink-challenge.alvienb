@@ -1,11 +1,10 @@
 # VaultLink challenge: what does the firmware hide?
 
-A vault controller has a firmware that behaves like its documentation, except for one behaviour that the documentation does not have. Find it with ALVIE/VaultLink, without reading the firmware: write what to explore, learn the two services, and compare them. Every model learns in a second or two.
+A vault controller has a firmware that behaves like its documentation, except for one behaviour that the documentation does not have. Find it with ALVIE/VaultLink, without reading the firmware: learn the two services, compare them, and use the difference to read a vault you should not. Every model learns in a second or two.
 
 ## The story
 
-A VaultLink controller keeps the vaults of several operators. The documented protocol is strict, one command per
-line:
+A VaultLink controller keeps the vaults of its operators. The documented protocol is strict, one command per line:
 
 | Command | Meaning |
 | --- | --- |
@@ -19,14 +18,15 @@ line:
 
 The answers are `OK ...`, `ERR <reason>` (an `ERR` ends the session) and `DATA vault=<id> contents=<...>`. The
 documented session is linear: `HELLO`, `ID`, `PASS`, `AUDIT`, `OPEN`, then `READ` any number of times, and `CLOSE`.
-The point of `AUDIT` is that every access to a vault is in the register.
+The point of `AUDIT` is that every access to a vault is in the register, so `READ` without `OPEN` must never happen.
 
 You are `alice` (password `correct-horse`). Two controllers run in your browser: `reference`, which does exactly what
-the documentation says, and `firmware`, the one that is installed. **Your goal: find what the firmware lets alice do
-that the documentation does not allow, and why it matters.**
+the documentation says, and `firmware`, the one that is installed. **Find what the firmware lets you do that the
+documentation does not allow, and why it matters.**
 
-This is a training controller, not the service of the VaultLink challenge of the ALVIE training (that one runs in
-Docker, and its kit is at [bit.ly/alvie-vaultlink](https://bit.ly/alvie-vaultlink)). The method is the same.
+This is a training controller, to learn the method in the browser. The VaultLink challenge of the ALVIE training has
+its own multi-tenant firmware and runs in Docker; its kit is at
+[bit.ly/alvie-vaultlink](https://bit.ly/alvie-vaultlink).
 
 ## 1. The specification
 
@@ -38,81 +38,75 @@ inputs are worth trying (`session`).
 cat spec-lib/vaultlink/challenge.vtdl
 ```
 
-The `session` of this file is the documented one, step by step. Keep it for now.
+The `session` here lets the learner send the commands after authentication in any order, so it can reach states that
+the documented, linear flow never visits.
 
-## 2. Learn the two controllers, and compare them
+## 2. Learn the two controllers
 
 ```alvie
 vaultlink learn --spec spec-lib/vaultlink/challenge.vtdl --service reference --res models/reference.dot
 vaultlink learn --spec spec-lib/vaultlink/challenge.vtdl --service firmware --res models/firmware.dot
 ```
 
-`vaultlink compare` prints the shortest sequences of inputs on which two models answer differently. It ends with the
-status 1 when it finds one, so the cell then stops with an error mark: there, that means "they differ".
+Draw them side by side. The firmware has a state that the reference does not: find it, and the input that leads into
+it.
+
+```alvie
+view models/reference.dot models/firmware.dot
+```
+
+## 3. Compare them
+
+`vaultlink compare` prints the shortest sequences of inputs on which the two models answer differently. It ends with
+the status 1 when it finds one, so the cell then stops with an error mark: here that means "they differ".
 
 ```alvie
 vaultlink compare models/reference.dot models/firmware.dot
 ```
 
-No difference. That is not a proof that the firmware is fine: the learner only sends a sequence that the `session`
-allows, and a behaviour that needs another sequence is invisible. On the documented session, the firmware *is* the
-documentation.
+Read the first sequence it prints. The step marked `<>` is where the firmware first answers differently from the
+reference: there, the firmware accepts a command that the reference refuses.
 
-## 3. Your turn: explore more
+## 4. See where they differ
 
-Open `spec-lib/vaultlink/challenge.vtdl` in the Explorer, change its `session` so that the learner can try more
-sequences, save it, and run the cells of section 2 again. The `session` is a regular expression over the names of the
-inputs:
-
-| Expression | Meaning |
-| --- | --- |
-| `a; b` | `a`, then `b` |
-| `a \| b` | `a` or `b` |
-| `a*` | zero or more repetitions of `a` |
-| `eps` | the empty sequence |
-
-A larger session finds more, but learns more slowly; here every model still learns in a second or two.
-
-When `compare` reports a difference, draw both models along the sequence that it printed: the transitions taken are
-blue, and a state where an input has no transition is red. Write the inputs of the sequence after `--inputs`,
-separated by commas:
+Follow that sequence on both models. The transitions taken are blue, and a state where an input has no transition is
+red; the reference turns red where the firmware keeps going.
 
 ```alvie
-view models/reference.dot models/firmware.dot --inputs HELLO,ID_ME,PASS_OK
+view models/reference.dot models/firmware.dot --inputs HELLO,ID_ME,PASS_OK,AUDIT,AUDIT
 ```
 
-## 4. What does the difference allow?
+The firmware accepts a **second `AUDIT`**, and lands in a state of its own. The question is what that state lets you
+do.
 
-A difference is where to look, not yet an attack. Ask what the firmware lets you do from the state where it differs:
-follow more inputs on the two models (`view ... --inputs`), or send a sequence to a controller with `replay`, which
-ignores the `session` and prints the raw conversation:
+## 5. Exploit it
+
+`vaultlink replay` sends a sequence to a controller and prints the raw conversation, ignoring the `session`. Continue
+the sequence past the second `AUDIT` with a `READ`, and compare the two controllers:
 
 ```alvie
-vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service firmware HELLO ID_ME PASS_OK AUDIT OPEN READ
-vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service reference HELLO ID_ME PASS_OK AUDIT OPEN READ
+vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service firmware HELLO ID_ME PASS_OK AUDIT AUDIT READ
+vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service reference HELLO ID_ME PASS_OK AUDIT AUDIT READ
 ```
-
-Change the inputs of the cell and run it again.
 
 ## Check your answer
 
 You have found it when, for the same sequence of inputs:
 
-- `replay` on the `firmware` prints a `DATA(alice)` line in a session **without `OPEN`**;
+- `replay` on the `firmware` prints a `DATA(alice)` line **without an `OPEN`** before it;
 - `replay` on the `reference` answers that sequence with an `ERR`.
 
-Then answer the question of the goal: who would notice such an access?
+A `READ` that the register never saw an `OPEN` for: an access with no trace. Now change the inputs of the `replay`
+cell, or the `session` of the specification, and see what else the firmware allows.
 
 ## Hints
 
 Read them one at a time, only if you are stuck.
 
-1. The documented session sends every command once. Which commands might a firmware accept more than once, or in
-   another order?
-2. A session such as `HELLO; ID_ME; PASS_OK; (AUDIT | OPEN | READ | CLOSE)*` lets the learner try the commands after
-   authentication in any order. What does `compare` say then?
-3. After the step where the two models first differ, the firmware is in a state that the reference does not have.
-   Try each command from there.
+1. The documented session uses each command once. The firmware is lenient about how many times, and in what order, you
+   may send some of them.
+2. Look at `AUDIT`. What does the firmware do if you send it twice? Where is it then?
+3. From the state after two `AUDIT`s, try each command with `replay`. Which one answers `DATA`?
 
 ## Next
 
