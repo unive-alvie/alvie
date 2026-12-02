@@ -26,6 +26,10 @@ all of them with *Run All*; its output shows below it, and `view` draws models i
 | Getting started | Learn two models of a Sancus enclave, compare them, read the witness; the scripts of the guides | less than a minute |
 | Tiny | A timing leak, a leak that only interrupts reveal, and a mitigation, on a small processor | seconds |
 | Reproduce an attack on Sancus | The twelve models of B6 (`learn_one`, `check_one`), the witness, and a check that they are the models of the paper | a few minutes |
+| V-B9: an enclave that resets the CPU | The eight models of V-B9, an attack without a fix (`learn_one_nospecial`, `check_one`), and how to read its witness | less than a minute |
+| VaultLink challenge | An exercise on ALVIE/VaultLink: widen the session of a specification until the firmware shows a behaviour that the documentation does not have, with hints and a way to check the answer (no solution) | up to you |
+
+Two tutorials also have a short address: [/alvie/vb9](/alvie/vb9/) and [/alvie/vault](/alvie/vault/).
 
 The first time you open a tutorial, VS Code asks whether you trust the authors of the notebook: the tutorials come
 with the site, and their cells run only commands of ALVIE.

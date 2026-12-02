@@ -1,0 +1,117 @@
+# VaultLink challenge: read a vault that is not yours
+
+A vault controller serves several operators. Each should open only their own vault, with their own password, and every access should be in the audit log. The firmware in production has one behaviour that its documentation does not — and it is enough to read another operator's vault without ever knowing their password. Find it with ALVIE/VaultLink, learning and comparing models of the two services, without reading the firmware.
+
+This is the VaultLink challenge of the ALVIE training, here in your browser. The services run in the page and the vault contents are a made-up demo flag; the version on the real service and data is the Docker kit at [bit.ly/alvie-vaultlink](https://bit.ly/alvie-vaultlink).
+
+## The scenario
+
+The *Meridian Deposit Company* runs one networked controller for the vaults of all its operators. The documented
+protocol is strict, one command per line, and the controller answers only `OK`, `ERR`, or `DATA vault=<id> contents=<...>`:
+
+| Command | Meaning |
+| --- | --- |
+| `HELLO` | opens the session |
+| `ID <id>` | declares who you are |
+| `PASS <pw>` | authenticates you with the password of that identity |
+| `AUDIT` | adds an entry to the audit log of the access in progress |
+| `OPEN` | opens the door of the vault of the current identity |
+| `READ` | reads the contents |
+| `CLOSE` | seals the session, for good |
+
+**Any `ERR` ends the session** — you start again from `HELLO`. Opening a vault is meant to be justified by the audit
+log, and only the operator who owns a vault, once authenticated, may open it.
+
+You are `op-4471`, password `hunter-tempest-19`. The vault you want is `op-1180`'s, whose password you do **not** know.
+Two controllers run in your browser: `challenge-reference`, which does exactly what the documentation says, and
+`challenge-firmware`, the one in production.
+
+## 1. The specification
+
+ALVIE/VaultLink learns a service from the outside: it sends commands and reads the answers. The `.vtdl` file says
+which commands to send (`inputs`), how to turn answers into outputs (`observe`), and which sequences to try
+(`session`). Since the controller answers only `OK`, `ERR` or `DATA`, the learner tells two states apart only by which
+commands each one accepts.
+
+```alvie
+cat spec-lib/vaultlink/challenge.vtdl
+```
+
+## 2. Learn the two controllers
+
+```alvie
+vaultlink learn --spec spec-lib/vaultlink/challenge.vtdl --service challenge-reference --res models/reference.dot
+vaultlink learn --spec spec-lib/vaultlink/challenge.vtdl --service challenge-firmware --res models/firmware.dot
+```
+
+Draw them. The reference has 7 states; the firmware has more. Find the states that exist only in the firmware, and
+the input that leads into them.
+
+```alvie
+view models/reference.dot models/firmware.dot
+```
+
+## 3. Compare them
+
+`vaultlink compare` prints the shortest sequences of inputs on which the two models answer differently. It ends with
+the status 1 when it finds one, so the cell then stops with an error mark: here that means "they differ".
+
+```alvie
+vaultlink compare models/reference.dot models/firmware.dot
+```
+
+The differences are all about `AUDIT` and `ID`: the reference lets you audit without limit and refuses every `ID`
+once you have identified yourself; the firmware's audit log is finite, and once it is full an `ID` does something the
+reference never does. Follow where that leads.
+
+## 4. See where they differ
+
+The exploit does not even need your own password. Declare the **target** from the start, fill the audit log with two
+`AUDIT`s, then send the target's `ID` again:
+
+```alvie
+view models/reference.dot models/firmware.dot --inputs HELLO,ID_TARGET,AUDIT,AUDIT,ID_TARGET
+```
+
+On the firmware, that last `ID_TARGET` is refused (`ERR`) but the session does **not** end: it lands in a state bound
+to `op-1180` and treated as authenticated. The reference turns red there — its `ERR` ends the session, as the
+documentation says.
+
+## 5. Read the other vault
+
+`vaultlink replay` sends a sequence to a controller and prints the raw conversation. Continue past the rebind with
+`OPEN` and `READ`, against each controller:
+
+```alvie
+vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service challenge-firmware HELLO ID_TARGET AUDIT AUDIT ID_TARGET OPEN READ
+vaultlink replay --spec spec-lib/vaultlink/challenge.vtdl --service challenge-reference HELLO ID_TARGET AUDIT AUDIT ID_TARGET OPEN READ
+```
+
+## Check your answer
+
+You have read the other vault when, for this sequence:
+
+- `replay` on the `challenge-firmware` ends with a `DATA vault=op-1180 ...` line — you read `op-1180`'s vault, and you
+  sent neither `op-1180`'s password nor your own;
+- `replay` on the `challenge-reference` answers with an `ERR` at the second `ID_TARGET`, and gets no data.
+
+Why is the firmware wrong? The audit log, meant to bind every access to an identity, is the very thing that lets you
+take on another identity when it is full. Change the inputs of the `replay` cell to explore further — does your own
+account matter at all?
+
+## Hints
+
+Read them one at a time, only if you are stuck.
+
+1. The documented session uses each command once, in order. The firmware is lenient about how many times, and in what
+   order, you may send some of them — and `ERR` does not always end the session.
+2. The audit log holds a fixed number of entries. Fill it, then send an `ID`. On the reference that `ID` is refused
+   and the session ends; on the firmware, look at the state it leaves you in.
+3. After that step, which identity does `OPEN` use — and did you ever send its password?
+
+## Next
+
+- The guide *ALVIE/VaultLink Reference*: VTDL in full, `replay`, and learning a service over TCP with the ALVIE of
+  your computer.
+- The full VaultLink challenge, on its own service and real data, in an offline Docker lab:
+  [bit.ly/alvie-vaultlink](https://bit.ly/alvie-vaultlink).
