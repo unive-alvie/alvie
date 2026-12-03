@@ -59,11 +59,15 @@ V-B9). It learns four models on the first commit of the experiments (`ef753b6`) 
 The models with interrupts ignored are the baseline: what the attacker can tell apart without interrupts is a leak of
 the enclave itself, not of the interrupts. Each model is learned with L# and a PAC oracle (ε = δ = 0.01).
 
+Here `fast` names the attacker specification in `spec-lib/fast/`: one timer value instead of four, light enough to run
+in the browser in about ten seconds. The full specification (`learn_one_nospecial b9 b9`) learns the same attack but
+is much heavier — leave it for the ALVIE on your own computer.
+
 ```alvie
-learn_one_nospecial b9 b9
+learn_one_nospecial b9 fast
 ```
 
-The models are in `results/b9/`, and the output of each learning in `logs/b9/`. The script runs up to four learnings at
+The models are in `results/fast/`, and the output of each learning in `logs/fast/`. The script runs up to four learnings at
 a time, each in its own Web Worker; you can stop it with the ■ of the cell. A model that is already there is not
 learned again ("Done before").
 
@@ -74,14 +78,14 @@ attacker tells apart **with** interrupts, and drops those that it also tells apa
 (the "FA violations") are leaks that only interrupts reveal: what the formal model says cannot happen.
 
 ```alvie
-check_one b9 b9
-ls counterexamples/b9/b9
+check_one b9 fast
+ls counterexamples/fast/b9
 ```
 
 The log of each comparison ends with the number of violations:
 
 ```alvie
-cat logs/b9/compare-bf89c0b-b9.log
+cat logs/fast/compare-bf89c0b-b9.log
 ```
 
 The last commit, `bf89c0b`, still has violations: V-B9 is not fixed.
@@ -92,7 +96,7 @@ A witness is two runs, one for each secret, with the same inputs of the attacker
 differs.
 
 ```alvie
-view counterexamples/b9/b9/bf89c0b-b9_int.dot
+view counterexamples/fast/b9/bf89c0b-b9_int.dot
 ```
 
 Follow it from the initial state:
@@ -110,21 +114,11 @@ interrupts both branches end in the same reset, which is why the model, and the 
 The other branches of the witness are other enclaves of the family, which leak in the same way (a reset caused by
 a violation, as in V-B8, against an interrupt).
 
-## 5. The models of the paper
-
-`results/` also has the models of the paper, learned by the native ALVIE on a computer. Learning is deterministic: the
-models that your browser learned are the same files.
-
-```alvie
-cmp results/b9/bf89c0b-b9-enclave-complete-0-0.01-0.01-int.dot results/bf89c0b-b9-enclave-complete-0-0.01-0.01-int.dot
-cmp results/b9/bf89c0b-b9-enclave-complete-1-0.01-0.01-int.dot results/bf89c0b-b9-enclave-complete-1-0.01-0.01-int.dot
-```
-
 ## Next
 
 - V-B8, the other attack without a fix: `learn_one_nospecial b8 b8` and `check_one b8 b8`.
 - The attacks with a fix, and the twelve models that check it: the tutorial *Reproduce an attack on Sancus*.
-- `spec-lib/fast/` has smaller specifications of the same attacks (one timer value), which learn in seconds:
-  `learn_one_nospecial b9 fast`.
+- The full specifications of the paper (four timer values): `learn_one_nospecial b9 b9`, then `check_one b9 b9`. They
+  learn the same attack but are heavier — run them with the ALVIE on your computer.
 - The [ALVIE paper](https://ieeexplore.ieee.org/abstract/document/10664425) ([arXiv](https://arxiv.org/abs/2404.09518)),
   and ALVIE on your computer: the guide [Getting Started](https://unive-alvie.github.io/alvie/getting-started/).
